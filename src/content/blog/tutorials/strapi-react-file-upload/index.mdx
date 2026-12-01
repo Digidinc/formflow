@@ -1,0 +1,227 @@
+---
+title: "Upload files in a Strapi v5 form with React"
+description: "Add PDF uploads to a React form backed by Strapi v5. Configure file size and type rules, handle multipart requests, and verify stored attachments with FormFlow."
+hero: "./hero.webp"
+heroAlt: "A PDF upload form passing an attachment through validation into a media folder, illustrated on a navy and violet background."
+publishedAt: "2026-12-01"
+updatedAt: "2026-12-01"
+draft: false
+featured: false
+tags: ["strapi", "react", "file-upload", "validation", "tutorial"]
+seo:
+  title: "Strapi file uploads in a React form"
+---
+
+Upload a PDF from a React form to Strapi v5, reject a file that exceeds your size limit, and find the accepted attachment in the submission inbox. This tutorial uses **FormFlow's free file field** and its renderless React SDK.
+
+The attachment travels with the form's other values to the FormFlow submission endpoint. You don't need to upload it separately through Strapi's generic Media Library REST endpoint and then attach its ID yourself.
+
+## Create a form with one attachment field
+
+Start with a running Strapi v5 project with FormFlow installed and an existing React 18 TypeScript application. The [React contact-form tutorial](/blog/tutorials/strapi-react-form-tutorial) covers plugin installation, schema loading and the frontend/backend boundary. This example uses only free features.
+
+In FormFlow, create and activate a form named **Project brief** with the slug `project-brief`. Add these fields:
+
+| Label | Name | Type | Required |
+| --- | --- | --- | --- |
+| Email | `email` | Email | Yes |
+| Project brief | `attachment` | File | Yes |
+
+Give the file field the description **PDF, up to 1 MB.** Add two validation rules:
+
+| Rule | Value | Custom error message |
+| --- | --- | --- |
+| Max File Size (MB) | `1` | Keep the PDF at 1 MB or less. |
+| Allowed File Types | `application/pdf` | Choose a PDF file. |
+
+The `maxSize` rule uses megabytes, interpreted here as `1 × 1024 × 1024` bytes. Keep the form single-step, with no captcha for this initial test; if you enable a captcha later, wire its token flow before submitting.
+
+Use synthetic files and email addresses while testing. Set a success message such as **Your brief has been received.** Save the form before loading it from React.
+
+## Bind a real file input in React
+
+In the React application, install the SDK packages:
+
+```bash
+npm install @formflowjs/react @formflowjs/core
+```
+
+Create `UploadForm.tsx` with the component below, then render `<UploadForm />` from your application's page or `App` component. Keep React and its TypeScript type definitions on the same major version.
+
+```tsx
+import { useEffect, useState } from 'react';
+import { createFormFlowClient, type FormSchema } from '@formflowjs/core';
+import {
+  FormFlowProvider,
+  FormFlowField,
+  FormFlowHoneypot,
+  useFormFlow,
+} from '@formflowjs/react';
+
+const STRAPI_ORIGIN = 'http://localhost:1337';
+const client = createFormFlowClient({ baseUrl: STRAPI_ORIGIN });
+
+function UploadFields() {
+  const form = useFormFlow();
+
+  return (
+    <form {...form.getFormProps()}>
+      <FormFlowHoneypot />
+
+      <FormFlowField name="email">
+        {(field) => (
+          <div>
+            <label {...field.getLabelProps()}>Email</label>
+            <input {...field.getInputProps()} />
+            {field.error && <p {...field.getErrorProps()}>{field.error}</p>}
+          </div>
+        )}
+      </FormFlowField>
+
+      <FormFlowField name="attachment">
+        {(field) => (
+          <div>
+            <label {...field.getLabelProps()}>Project brief</label>
+            <input {...field.getFileProps({ accept: 'application/pdf' })} />
+            <p {...field.getDescriptionProps()}>PDF, up to 1 MB.</p>
+            {field.error && <p {...field.getErrorProps()}>{field.error}</p>}
+          </div>
+        )}
+      </FormFlowField>
+
+      <button type="submit" disabled={form.isSubmitting}>
+        {form.isSubmitting ? 'Uploading…' : 'Send brief'}
+      </button>
+      {form.status === 'success' && <p role="status">{form.result?.message}</p>}
+      {form.status === 'error' && (
+        <p role="alert">
+          {Object.keys(form.errors).length > 0
+            ? 'Check the highlighted fields before submitting.'
+            : form.state.submitError?.message || 'Could not send the file. Please try again.'}
+        </p>
+      )}
+    </form>
+  );
+}
+
+export default function UploadForm() {
+  const [schema, setSchema] = useState<FormSchema | null>(null);
+  const [loadError, setLoadError] = useState(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    client.getForm('project-brief', { signal: controller.signal })
+      .then(setSchema)
+      .catch(() => {
+        if (!controller.signal.aborted) setLoadError(true);
+      });
+    return () => controller.abort();
+  }, []);
+
+  if (loadError) return <p role="alert">Could not load the form. Please reload to retry.</p>;
+  if (!schema) return <p role="status">Loading form…</p>;
+
+  return (
+    <FormFlowProvider form={schema} baseUrl={STRAPI_ORIGIN}>
+      <UploadFields />
+    </FormFlowProvider>
+  );
+}
+```
+
+The SDK ships no CSS. Add your application's styles around this markup. For a browser running on another origin, configure Strapi CORS for that frontend origin, as in the [React setup guide](/blog/tutorials/strapi-react-form-tutorial).
+
+The important binding is `getFileProps()`. It reads the browser's selected `File` into form state and doesn't add a controlled `value` to the file input. A file's name or the input's displayed path is not a replacement for that `File` object.
+
+The `accept` attribute helps the file chooser offer PDFs. It does not replace validation: the SDK checks the selected file against the schema's rules, and the server checks a direct multipart request too. The field getters wire the label, description and error text to the input through IDs and ARIA attributes.
+
+## Let the SDK choose multipart encoding
+
+When a visible file field contains a browser `File`, the SDK builds `FormData` and sends it to:
+
+```text
+POST /api/formflow/forms/project-brief/submit
+```
+
+The text part is named `email` and the file part is named `attachment`, matching the field names in Strapi. The values are flat: don't wrap them in a `{ data: ... }` object or use `files.attachment` as the part name for this FormFlow endpoint.
+
+Don't manually set `Content-Type: multipart/form-data` in the browser. The runtime needs to generate the boundary along with the body. The SDK client already leaves that header to the runtime. [MDN's FormData guidance](https://developer.mozilla.org/en-US/docs/Web/API/XMLHttpRequest_API/Using_FormData_Objects) explains this boundary requirement.
+
+For this example, the native picker selects one file. The SDK can serialize arrays of `File` values too, but rendering a single-file picker is not a server-side file-count restriction. Keep this tutorial's UI and tests to one attachment.
+
+## Test client validation before sending
+
+Enter an email address, then try these cases in the React form:
+
+1. Submit without selecting a file. Expect the required-file error.
+2. Select a text file instead of a PDF. Expect **Choose a PDF file.**
+3. Select a PDF larger than 1 MB. Expect **Keep the PDF at 1 MB or less.**
+4. Select a small PDF and submit it. Expect your configured success message.
+
+With the SDK form handler above, the first three cases should fail client validation without sending a submission request. Inspect the browser's Network panel to distinguish that behavior from a server response. The accepted case should send a multipart request with a generated boundary.
+
+![The example React form showing its configured file-size error for an oversized PDF.](./upload-validation.png)
+
+*A local test of the example component, using synthetic data and plain application styles.*
+
+Client feedback is useful, but it doesn't establish what the server accepts. Test the endpoint directly next.
+
+## Verify the server rejects invalid files
+
+Create a small, ordinary PDF named `brief.pdf`. With Strapi running locally, send it with `curl`:
+
+```bash
+STRAPI_ORIGIN='http://localhost:1337'
+
+curl --include \
+  "$STRAPI_ORIGIN/api/formflow/forms/project-brief/submit" \
+  --form 'email=ada@example.com' \
+  --form 'attachment=@./brief.pdf;type=application/pdf'
+```
+
+`curl --form` sets up multipart encoding for you. A successful request returns FormFlow's usual `data.success` response and configured message. The public success response doesn't return the stored file reference; verify it in the admin inbox.
+
+Now repeat the request without the attachment:
+
+```bash
+curl --include \
+  "$STRAPI_ORIGIN/api/formflow/forms/project-brief/submit" \
+  --form 'email=ada@example.com'
+```
+
+For the required file field above, this returns HTTP **400** with an error under `error.details.errors.attachment`. In the local test, the message was **Project brief is required**. Sending a text file with `type=text/plain`, or a PDF larger than the configured limit, should also return 400 with the configured field error.
+
+Check both the submission count and Media Library after a rejected request. In this validation path, FormFlow checks the non-file values and file rules before uploading the attachment or creating the submission. A validation rejection should add neither a submission nor a media record. This is a statement about validation rejection, not a guarantee of rollback for every possible storage failure.
+
+The framework-independent SDK client surfaces server validation failures as `FormFlowError` with `code: 'validation'` and `fieldErrors.attachment`. The React adapter uses those errors to update its field state. See the [API contract guide](/blog/guides/headless-form-api-contract) for the broader error and serialization contract.
+
+## Find the stored attachment
+
+Open **Project brief → Submissions** in the Strapi admin and inspect the accepted response. FormFlow uploads the validated file through Strapi's upload service and stores a media reference under the `attachment` field, including its name, URL and available media metadata. It stores that reference rather than the browser's `File` object or a fake local path.
+
+Use the attachment link in the detail view to check that it resolves to the expected PDF. In the local test, the downloaded bytes matched the synthetic PDF that was submitted. For the rest of the inbox workflow, follow [reviewing, processing and exporting submissions](/blog/tutorials/manage-strapi-form-submissions).
+
+<Callout type="note">
+  File access depends on your Strapi upload provider and hosting setup. An authenticated submission inbox does not automatically make the attachment URL private. The local upload provider served the tested PDF URL without an admin session. Decide how files should be accessed before accepting sensitive documents.
+</Callout>
+
+File-type and size rules are also separate from content inspection. An allowed MIME type is not proof that a file is harmless or that its contents are a genuine PDF. This workflow doesn't add malware scanning.
+
+## Make the attachment optional when appropriate
+
+Turn off **Required** on the attachment field, save the form, and reload the frontend so it fetches the updated schema. A submission without a file should then succeed if the email is valid. The SDK can use its JSON path when no file value is present; it doesn't force every submission to be multipart just because the schema has a file field.
+
+When someone does select a file, the same size/type rules still apply. Optional means the file may be absent, not that present files bypass validation.
+
+## Troubleshoot the upload boundary
+
+| Symptom | Check |
+| --- | --- |
+| File picker changes but no file is sent | Use `getFileProps()` and retain the real `File`; don't send only a name or path |
+| File is reported missing | Multipart part name must match `attachment`; don't wrap values or use the generic upload API's field naming |
+| Browser fails but `curl` works | Frontend origin/CORS and the actual browser Network error |
+| Request fails before a field-level 400 response | Hosting proxy, multipart parser and upload-provider limits may reject a request before FormFlow's field rules run |
+| File is stored but its link doesn't resolve | Provider URL, storage configuration, deployment paths and file-access policy |
+| PDF picker still allows another file | Treat `accept` as a picker hint; validate at the SDK and server boundaries |
+
+Before shipping, repeat the accepted, missing, wrong-type and oversized-file cases against the intended environment with test data. Verify the stored reference and the downloaded file, then remove test submissions and test uploads through their respective admin screens when you're done. A working upload is the full path from file selection to a validated, retrievable attachment.
