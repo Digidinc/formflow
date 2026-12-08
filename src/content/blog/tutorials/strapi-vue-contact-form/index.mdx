@@ -1,0 +1,249 @@
+---
+title: "Build a Vue 3 contact form with Strapi v5"
+description: "Build a Vue 3 contact form with Strapi v5 and FormFlow. Load a schema, bind renderless fields, show validation errors, and verify responses in the Strapi inbox."
+hero: "./hero.webp"
+heroAlt: "A form definition passing a schema to a custom Vue contact form, illustrated with navy, violet and emerald accents."
+publishedAt: "2026-12-08"
+updatedAt: "2026-12-08"
+draft: false
+featured: false
+tags: ["strapi", "vue", "forms", "typescript", "tutorial"]
+seo:
+  title: "Build a Vue 3 contact form with Strapi v5"
+---
+
+Create a three-field contact form in Strapi, fetch its schema into Vue, and store a response you can inspect in the admin inbox. This tutorial uses **FormFlow's renderless Vue adapter**: you write the form's HTML and styles, while the adapter connects your inputs to its form state and public submission API.
+
+We'll include loading and failure states, field-level errors, a honeypot, and a direct server-validation check. The example uses FormFlow's free core features.
+
+## Set up the Strapi side
+
+You need a running Strapi v5 project, access to its admin panel, and an existing Vue application with TypeScript and single-file component support. The Vue adapter requires Vue 3.4 or newer. This example was verified with Strapi 5.50.2, FormFlow 1.5.0, `@formflowjs/vue` 1.0.5 and Vue 3.5.38. The install commands below pin the plugin and adapter versions used in those checks.
+
+Run this in the **Strapi project**:
+
+```bash
+npm install @formflowjs/strapi-plugin-formflow@1.5.0
+```
+
+Enable the plugin in `config/plugins.ts`, preserving your other plugin entries:
+
+```ts
+export default () => ({
+  formflow: { enabled: true },
+});
+```
+
+Rebuild and start Strapi:
+
+```bash
+npm run build
+npm run develop
+```
+
+Open FormFlow in the Strapi admin and create an active form named **Vue contact**, with the slug `vue-contact`:
+
+| Label | Field name | Type | Required |
+| --- | --- | --- | --- |
+| Name | `name` | Text | Yes |
+| Email | `email` | Email | Yes |
+| Message | `message` | Text Area | Yes |
+
+Give Email the description **Use an address where we can reply.** Enable the honeypot and keep its default field name, `_gotcha`. Keep captcha disabled for this walkthrough: adding one also requires its widget and token flow. Use a single-step layout and set the success message to **Thanks. Your message has been received.** Save the form and make sure it is active.
+
+Field names are API keys, so keep these names consistent with your form schema. Labels and help text can come from Strapi without changing the renderer's markup.
+
+## Check the public schema
+
+With Strapi running locally, check the form before debugging the Vue page:
+
+```bash
+curl --silent --show-error \
+  http://localhost:1337/api/formflow/forms/vue-contact
+```
+
+The response has a `data` envelope containing the public form schema. Check the slug and the three field names. If the request fails, inspect the response body and check that the slug identifies a published, active form. In the tested Strapi setup, the active-form policy rejects an unavailable slug with HTTP **403** and a `PolicyError` before the schema controller runs.
+
+In the **Vue application**, install the adapter:
+
+```bash
+npm install @formflowjs/vue@1.0.5
+```
+
+The adapter re-exports the core client and schema types used below, so this example imports everything from `@formflowjs/vue`.
+
+If the frontend runs at `http://localhost:5173`, allow that origin in Strapi's CORS configuration. Replace the existing `'strapi::cors'` entry in `config/middlewares.ts` with an object like this, keeping the rest of the middleware list and any origins your application already needs:
+
+```ts
+{
+  name: 'strapi::cors',
+  config: {
+    origin: ['http://localhost:5173', 'http://localhost:1337'],
+  },
+},
+```
+
+Use the actual frontend origin if your dev server uses another port. Restart Strapi after changing its middleware configuration. FormFlow's public schema and submission routes are unauthenticated by default; deployments with additional route policies need the corresponding access setup. Never put a Strapi admin session token in this browser application.
+
+## Create the Vue component
+
+Save the following as `ContactForm.vue` and render `<ContactForm />` from your application's page or `App.vue`. Set `STRAPI_ORIGIN` to your Strapi origin, without appending `/api/formflow`.
+
+```vue
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue';
+import {
+  FormFlow,
+  FormFlowField,
+  FormFlowHoneypot,
+  createFormFlowClient,
+  type FormSchema,
+} from '@formflowjs/vue';
+
+const STRAPI_ORIGIN = 'http://localhost:1337';
+const client = createFormFlowClient({ baseUrl: STRAPI_ORIGIN });
+const options = { baseUrl: STRAPI_ORIGIN };
+const schema = ref<FormSchema | null>(null);
+const loadError = ref(false);
+const controller = new AbortController();
+
+onMounted(async () => {
+  try {
+    schema.value = await client.getForm('vue-contact', {
+      signal: controller.signal,
+    });
+  } catch {
+    if (!controller.signal.aborted) loadError.value = true;
+  }
+});
+
+onUnmounted(() => controller.abort());
+</script>
+
+<template>
+  <p v-if="loadError" role="alert">
+    Could not load the form. Please reload to retry.
+  </p>
+  <p v-else-if="!schema" role="status">Loading form…</p>
+  <FormFlow v-else :form="schema" :options="options" v-slot="form">
+    <form v-bind="form.formProps.value">
+      <FormFlowHoneypot />
+
+      <FormFlowField
+        v-for="definition in form.fields.value"
+        :key="definition.name"
+        :name="definition.name"
+        v-slot="field"
+      >
+        <div>
+          <label v-bind="field.labelProps.value">{{ definition.label }}</label>
+          <textarea
+            v-if="definition.type === 'textarea'"
+            v-bind="field.inputProps.value"
+            rows="4"
+          />
+          <input
+            v-else
+            v-bind="field.inputProps.value"
+            :type="definition.type === 'email' ? 'email' : 'text'"
+          />
+          <p v-if="definition.description" v-bind="field.descriptionProps.value">
+            {{ definition.description }}
+          </p>
+          <p v-if="field.invalid.value" v-bind="field.errorProps.value">
+            {{ field.error.value }}
+          </p>
+        </div>
+      </FormFlowField>
+
+      <button type="submit" :disabled="form.isSubmitting.value">
+        {{ form.isSubmitting.value ? 'Sending…' : 'Send message' }}
+      </button>
+      <p v-if="form.status.value === 'success'" role="status">
+        {{ form.result.value?.message }}
+      </p>
+      <p v-if="form.status.value === 'error'" role="alert">
+        {{ Object.keys(form.errors.value).length > 0
+          ? 'Check the highlighted fields before submitting.'
+          : form.state.value.submitError?.message || 'Could not send. Please try again.' }}
+      </p>
+    </form>
+  </FormFlow>
+</template>
+```
+
+The component fetches the schema on mount and cancels that request on unmount. It renders the provider only after a schema is available. A failed load produces a retry instruction rather than leaving an empty form on screen.
+
+The SDK supplies no CSS. Add your application's classes or styles to these elements. This renderer intentionally covers only Text, Email and Text Area fields; a select, checkbox or file field needs the appropriate markup and binding, not an assumption that every field is a text input.
+
+## Use `.value` inside these scoped slots
+
+The slot APIs return refs and computed prop bags inside a plain object. That's why this example binds `form.formProps.value`, `field.inputProps.value` and `field.labelProps.value`, and reads `form.isSubmitting.value` for the button state.
+
+The top-level `schema` ref is unwrapped by the Vue template, so `:form="schema"` doesn't need `.value`. Nested refs on these slot objects are different. Vue's [ref-unwrapping guidance](https://vuejs.org/guide/essentials/reactivity-fundamentals#additional-ref-unwrapping-details) explains the top-level versus nested distinction.
+
+The bindings also carry behavior. The form prop bag prevents a native page submission, disables native browser validation and submits through the SDK store. The input bag updates field values and touched state. The label, description and error bags provide matching IDs and ARIA relationships.
+
+For the textarea, the same input bag supplies value and input handling; the component chooses the actual `<textarea>` element. For Email, the component explicitly sets `type="email"`. You still own the HTML.
+
+## Test validation and a real submission
+
+Use synthetic contact details and follow this sequence:
+
+1. Submit the empty form. Check that each required field shows an error.
+2. Enter a name and message but use an invalid email. Check that the Email error updates.
+3. Inspect the browser's Network panel. Those client-validation failures shouldn't send a submission request.
+4. Correct the email and submit. Check that the button displays **Sending…** during the request, and that the configured success message appears afterwards.
+
+![The Vue contact form displaying its invalid-email message and linked help text during a local test.](./vue-validation.png)
+
+*The component above with application styling and synthetic test data.*
+
+The accepted request goes to `POST /api/formflow/forms/vue-contact/submit` with flat JSON values keyed by `name`, `email` and `message`, plus the honeypot control field. Don't wrap this request in a Strapi `{ data: ... }` object. The SDK handles serialization and response-envelope unwrapping.
+
+Open **Vue contact → Submissions** in the admin and check the stored values. A success message is useful feedback, but the inbox is the persistence check. The public response doesn't expose the saved submission's document ID. The [submission-management tutorial](/blog/tutorials/manage-strapi-form-submissions) covers reading, processing and exporting those responses.
+
+## Keep the honeypot in the form
+
+`FormFlowHoneypot` renders the configured trap input when the schema enables it. It keeps that input off screen, out of the tab order and hidden from assistive technology. Real visitors should leave it empty.
+
+This is the small DOM-emitting helper in an otherwise renderless adapter. The provider and field components render their slots; they don't generate your visible form layout.
+
+An enabled honeypot can deliberately return a success-shaped response for a trapped bot without storing a submission. Don't fill `_gotcha` as a normal application field, and don't treat HTTP success alone as proof that a response was saved. Honeypots aren't a guarantee against every kind of spam.
+
+## Check the server independently of Vue
+
+Client validation improves feedback, but someone can call the endpoint directly. Verify a rejection with `curl`:
+
+```bash
+curl --include --request POST \
+  http://localhost:1337/api/formflow/forms/vue-contact/submit \
+  --header 'Content-Type: application/json' \
+  --data '{"name":"Ada Example","email":"not-an-email"}'
+```
+
+For the form configured above, expect HTTP **400** with Email and Message errors under `error.details.errors`. In the local check, that response contained:
+
+```json
+{
+  "email": ["Invalid email address"],
+  "message": ["Message is required"]
+}
+```
+
+Those are the contents of `error.details.errors`, not the entire response. Check that the rejected request adds no submission. A server validation failure is mapped by the core client to a validation error with field messages, and the Vue adapter exposes those messages through its reactive field state. The [API contract guide](/blog/guides/headless-form-api-contract) describes the broader request and error boundaries.
+
+Keep the inbox behind authenticated admin access. The public client fetches form schemas and submits responses; it doesn't grant visitors permission to list stored submissions.
+
+## Troubleshoot the binding boundary
+
+| Symptom | Check |
+| --- | --- |
+| No form appears | Loading/error state, exact slug, active form, Strapi origin and browser CORS errors |
+| Props render incorrectly or submit reloads the page | Use the computed bag's `.value` inside these scoped slots, including `form.formProps.value` |
+| A field doesn't update | Bind the SDK input bag; a label or raw `value` attribute alone doesn't wire its input handler |
+| Field errors don't appear | Render `field.error.value` when `field.invalid.value` is true, using `field.errorProps.value` |
+| A new field has the wrong control | Add a renderer for its type; this example only supports the three configured field types |
+| A different schema is supplied after mount | Remount the provider for a schema change; it creates its store once per component instance |
+
+Before using the form in production, repeat the invalid-client, invalid-API and valid-submission checks against the intended environment. Verify the saved response in Strapi, check that errors remain connected to their labeled inputs, and keep your visible form styles in the Vue application.
