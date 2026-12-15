@@ -1,0 +1,120 @@
+---
+title: "Choosing a self-hosted form builder for Strapi"
+description: "Choose a self-hosted form builder for an existing Strapi project. Compare editor control, frontend work, storage, licensing and the operations your team will own."
+hero: "./hero.webp"
+heroAlt: "A contact form connected to an application server, database, file storage and a checklist, illustrated on a navy and violet background."
+publishedAt: "2026-12-15"
+updatedAt: "2026-12-15"
+draft: false
+featured: false
+tags: ["strapi", "self-hosted", "forms", "architecture", "guides"]
+seo:
+  title: "Self-hosted form builder for an existing Strapi project"
+---
+
+If your team already runs Strapi, a self-hosted form builder can put editable questions, validation rules and submitted responses inside that existing application. The fit depends on who needs to change the form, how much frontend control you want, and who will operate the backend after launch.
+
+FormFlow is one implementation of that arrangement: a headless form builder for Strapi v5. This guide uses its actual boundaries to help you decide whether that model suits your project. It isn't a ranking of form tools or a claim that self-hosting suits every contact form.
+
+## Choose the ownership model first
+
+Consider an agency maintaining a custom website whose content already lives in Strapi. Editors want to adjust contact questions and review responses, while developers want to keep the site's components and styling. A form plugin inside the existing CMS may fit that division of work.
+
+A static site with one fixed contact form and no Strapi installation starts from a different place. Introducing a CMS, database and deployment process just to receive those messages adds a backend to maintain. A hosted form endpoint may be a simpler starting point, depending on the service's actual capabilities and terms.
+
+Use these as decision categories, not guarantees about every product:
+
+| Approach | What to evaluate |
+| --- | --- |
+| Custom endpoint in your application | Who maintains validation, storage, spam controls and a way to review responses? |
+| Hosted form backend | Does the service's data handling, access model, workflow and pricing fit your requirements? |
+| Form builder inside your existing Strapi project | Can you support the plugin, custom frontend renderer and CMS operations together? |
+
+The relevant question is which work belongs with your team. Installing a plugin doesn't remove that decision.
+
+## What you would self-host with FormFlow
+
+FormFlow runs inside a Strapi v5 application. It adds form management to the admin and exposes public schema and submission endpoints. Form definitions and submission records are stored through Strapi; uploaded files use Strapi's upload service and configured storage provider.
+
+There are several parts to plan for:
+
+| Part | Its role |
+| --- | --- |
+| Strapi application and plugin | Form management, public API, server validation and submission processing |
+| Database | Form definitions, settings, submitted values and related records |
+| Upload storage, if the form accepts files | The actual attachment files; submissions keep media references |
+| Your frontend | The visible form, accessibility, styles and interaction states |
+| Optional external services | Any configured email, captcha, webhook destination or integration |
+
+Self-hosting the application doesn't mean every configured service or storage provider runs on the same server. Map those destinations before deciding where submitted information should go.
+
+Review the plugin's own outbound behavior too. Its [README](https://github.com/Digidinc/strapi-plugin-formflow#telemetry) documents opt-out anonymous usage telemetry, which does not include form content, and the `FORMFLOW_TELEMETRY_DISABLED` switch. Paid license validation also communicates with the licensing API. Self-hosting is not an offline-operation guarantee.
+
+For the detailed schema/submission boundary, read the [headless form API contract](/blog/guides/headless-form-api-contract). For the work behind validation, storage and notifications, see [the backend behind a website form](/blog/guides/backend-behind-simple-form).
+
+## Decide who owns the visible form
+
+FormFlow's React and Vue adapters are renderless. They provide form state and bindings; they don't supply a finished visual design or bundled CSS. You choose the inputs, labels, error elements and layout.
+
+That can suit a project with an established design system. It still requires frontend development. If your requirement is a complete hosted form page that someone can publish without maintaining a renderer, evaluate that requirement explicitly before choosing this architecture.
+
+Editor-managed questions also have a boundary. Labels and supported field settings can be read on the next schema fetch, subject to your frontend's caching or refresh behavior. Adding a file field doesn't teach a text-only renderer to handle a file input and uploads.
+
+FormFlow stores its form definitions as content, including JSON field definitions. Editing those entries is different from changing Strapi's underlying content-type model files. Keep the deployed plugin/application schema under your normal code and deployment process.
+
+Before adopting it, agree on the field types your renderer supports, who can change them, and how the team will test a newly required field against an older client. The [React tutorial](/blog/tutorials/strapi-react-form-tutorial) and [Vue tutorial](/blog/tutorials/strapi-vue-contact-form) show complete examples for their respective adapters.
+
+## Separate feature entitlement from hosting
+
+Choose the workflow you need before assuming that every feature visible in source is available under the same license.
+
+| FormFlow workflow or capability | Feature boundary to check |
+| --- | --- |
+| A basic contact form, server validation, submission review, CSV/JSON export and file fields | Available in the free workflow |
+| Conditional logic, multi-step layouts, save/resume, outgoing webhooks and native Excel/PDF export | Pro features; Business includes Pro capabilities |
+| Approval workflow, multi-language form configuration, retention and IP-anonymization features | Business features |
+
+These are FormFlow feature boundaries, not descriptions of your Strapi CMS license or your hosting provider's plan. A paid plugin capability still runs in your Strapi application; buying that capability isn't a contract to host and operate the application for you.
+
+FormFlow is distributed as open-core. Its core is covered by [the repository's MIT license](https://github.com/Digidinc/strapi-plugin-formflow/blob/main/LICENSE), while code under the plugin's `ee/` directories is covered by [LICENSE-EE](https://github.com/Digidinc/strapi-plugin-formflow/blob/main/LICENSE-EE). The EE code is source-available under commercial terms. Don't describe the entire plugin as MIT or assume self-hosting removes the terms for paid features. Check the licenses and entitlements for the version you deploy.
+
+In a local check with Strapi 5.50.2, FormFlow 1.5.0 and the core SDK 1.0.5, a free contact form stored a valid response and exported it as CSV. An invalid request added no response, and an attempt to create a multi-step form without the required entitlement returned HTTP 402. That establishes a useful prototype boundary; it isn't a production capacity or recovery benchmark.
+
+## Keep application data and uploaded files persistent
+
+A redeployment should not erase the database or attachments. Choose durable storage for both and include them in your recovery plan. Strapi's [deployment guidance](https://docs.strapi.io/cms/deployment) covers environment configuration and deployment preparation. Its [FAQ on resetting database and uploads](https://docs.strapi.io/cms/faq#why-are-my-applications-database-and-uploads-resetting-on-paas-type-services) explains why ephemeral filesystem storage can lose those files.
+
+FormFlow's CSV and JSON submission exports are useful for handing responses to another team. They aren't a full backup of your Strapi project, form settings, credentials and uploaded file binaries. Plan the database, files and configuration together, and test your recovery procedure in a separate environment. Strapi's [data-export documentation](https://docs.strapi.io/cms/features/data-management/export) is one reference for its built-in data-management tooling; the right backup process also depends on your database and upload provider.
+
+For attachments, check access as well as persistence. An authenticated inbox does not automatically make the file's URL private. The [file-upload tutorial](/blog/tutorials/strapi-react-file-upload) demonstrates that boundary and a concrete acceptance/rejection test.
+
+## Assign an operator before launch
+
+Use this checklist to make ownership explicit:
+
+| Responsibility | A concrete question to answer |
+| --- | --- |
+| Deployments and upgrades | Who tests the plugin, Strapi and renderer together before a release? |
+| Recovery | Who owns the database and upload backups, and who has demonstrated a restore? |
+| Access | Who can edit forms, read responses, export data and delete records? |
+| Secrets | Where are server keys and provider credentials kept, and who can rotate them? |
+| Abuse controls | Which protections are configured, and how will you verify accepted and rejected requests? |
+| Delivery | If an email or downstream service fails, how will the team find the saved response and notice the failure? |
+| Data lifecycle | Who defines how long responses and attachments should remain, and carries out that process? |
+
+These are operational questions for the project, not promises that a particular plugin feature completes the work automatically. For example, marking a response Processed is an inbox status, not proof that an email was delivered or a downstream system handled it.
+
+Keep public submission access separate from admin access. FormFlow's public schema and submission routes are unauthenticated by default; the inbox uses authenticated admin access and permissions. Never put an admin session token into a browser renderer. Review any extra authentication, network and file-access requirements for your deployment.
+
+## Prove the fit with one stored response
+
+If you already operate Strapi and want editor-managed forms with a custom frontend, try the smallest working flow before introducing premium features or integrations:
+
+1. In a development or staging Strapi v5 project, follow the [React](/blog/tutorials/strapi-react-form-tutorial) or [Vue](/blog/tutorials/strapi-vue-contact-form) installation path and create an active Name, Email and Message form.
+2. Fetch its public schema and connect the renderer to your own components.
+3. Send a valid response and find its saved values in the Strapi inbox.
+4. Send invalid input directly to the API and confirm that it adds no response.
+5. Give the intended reviewer appropriate admin access, and check the [review and export workflow](/blog/tutorials/manage-strapi-form-submissions).
+6. Write down the owner and recovery plan for the application, database and any uploaded files.
+
+Proceed when that division of work fits your team and the tested flow meets your requirements. If you would be introducing Strapi solely to collect a small fixed form, compare the operational work with a hosted backend or an endpoint in an application you already maintain before committing to the extra system.
