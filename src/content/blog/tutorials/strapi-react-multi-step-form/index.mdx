@@ -1,0 +1,258 @@
+---
+title: "Build a multi-step React form with Strapi v5"
+description: "Build a React multi-step form with Strapi v5 and FormFlow Pro. Validate steps on the server, keep values on Back, and verify the final stored response."
+hero: "./hero.webp"
+heroAlt: "Three connected form-step cards on a navy background with violet and cyan arrows and a final green check."
+publishedAt: "2026-12-22"
+updatedAt: "2026-12-22"
+draft: false
+featured: false
+tags: ["strapi", "react", "forms", "multi-step", "tutorial"]
+seo:
+  title: "Build a multi-step React form with Strapi v5"
+---
+
+Build a two-step project enquiry: collect a name and email, move to a message field, then store the complete response in Strapi. The visitor can go back without losing values. Each forward step asks the backend to validate its fields, and final submission validates the whole form again.
+
+This tutorial uses **FormFlow Pro or Business** for multi-step authoring, plus its renderless React SDK. You own the HTML, styles and focus behavior. Step validation doesn't save an inbox response; only a successful final submission does.
+
+If you need a single contact form first, start with the [Strapi and React form tutorial](/blog/tutorials/strapi-react-form-tutorial). Here we'll focus on what changes when the form becomes a wizard.
+
+## Configure the form in Strapi
+
+You need an existing Strapi v5 project with FormFlow enabled, a valid Pro or Business license configured on the server, admin access, and an existing React TypeScript application. The example was checked with Strapi **5.50.2**, FormFlow **1.5.0**, React **19.3.1** and the core/React SDK **1.0.5**. These are the tested versions, not a claim that they are the newest available.
+
+If FormFlow isn't installed, run this in the Strapi project:
+
+```bash
+npm install @formflowjs/strapi-plugin-formflow@1.5.0
+```
+
+Enable `formflow: { enabled: true }` in the object exported from `config/plugins.ts`, preserving your other entries. Configure your license through the server's `FORMFLOW_LICENSE_KEY` environment variable, rebuild with `npm run build`, then start with `npm run develop`. Keep that license key out of browser code and public repositories. Check that the FormFlow admin reports paid access before setting up steps.
+
+Create an active form with the slug `multi-step-005` and these fields:
+
+| Label | Name | Type | Required | Step |
+| --- | --- | --- | --- | --- |
+| Name | `name` | Text | Yes | Contact |
+| Email | `email` | Email | Yes | Contact |
+| Message | `message` | Text Area | Yes | Request |
+
+Choose the **multi-step** layout, add two steps named **Contact** and **Request**, and assign each field to its step. The step titles are display text; the generated step IDs and field membership are what the API uses. Set the success message to **Thanks. Your enquiry has been received.** Enable the honeypot with its default name `_gotcha`, keep captcha disabled for this walkthrough, and save the active form.
+
+Check the public schema:
+
+```bash
+curl --silent --show-error \
+  http://localhost:1337/api/formflow/forms/multi-step-005
+```
+
+Under the response's `data` object, check that `settings.layout` is `multi-step` and `settings.steps` contains two steps with the expected field IDs. An unassigned field won't appear in this current-step renderer. Fix membership before debugging the component.
+
+The public schema and submission routes are unauthenticated by default. The inbox remains behind admin authentication. Never give the browser a Strapi admin token. If your frontend runs on a different origin, allow its exact origin in Strapi's existing CORS configuration and restart Strapi. Use your deployment's actual API origin over HTTPS in production.
+
+## Install the React bindings
+
+In the React application:
+
+```bash
+npm install @formflowjs/core@1.0.5 @formflowjs/react@1.0.5
+```
+
+Save the following as `MultiStepForm.tsx` and render `<MultiStepForm />` on your page. Set `STRAPI_ORIGIN` to the origin of Strapi, without appending `/api/formflow`. Keep the slug in `getForm()` aligned with your form.
+
+```tsx
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { createFormFlowClient, type FormSchema } from '@formflowjs/core';
+import {
+  FormFlowProvider, FormFlowStep, FormFlowField,
+  FormFlowHoneypot, useFormFlow,
+} from '@formflowjs/react';
+
+const STRAPI_ORIGIN = 'http://localhost:1337';
+const client = createFormFlowClient({ baseUrl: STRAPI_ORIGIN });
+
+function Wizard() {
+  const form = useFormFlow();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const element = useRef<HTMLFormElement>(null);
+  const locked = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState('');
+  const steps = form.schema.settings.steps ?? [];
+
+  useEffect(() => { heading.current?.focus(); }, [form.currentStep]);
+
+  async function advanceOrSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    setFailure('');
+    try {
+      const ok = form.isLastStep
+        ? (await form.submit()).ok
+        : await form.nextStep();
+      if (!ok) {
+        const errors = form.store.getState().errors;
+        // Final validation can find an error in an earlier step.
+        const index = steps.findIndex(step => form.schema.fields.some(field =>
+          errors[field.name]?.length &&
+          (step.fields.includes(field.id) || step.fields.includes(field.name))
+        ));
+        if (index >= 0 && index < form.currentStep) await form.goToStep(index);
+        setFailure(Object.keys(errors).length
+          ? 'Check the highlighted fields.'
+          : 'Could not send. Please try again.');
+        requestAnimationFrame(() => {
+          element.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
+        });
+      }
+    } catch {
+      setFailure('Could not validate this step. Check your connection and try again.');
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  }
+
+  if (form.status === 'success') {
+    return <p role="status">{form.result?.message}</p>;
+  }
+
+  return (
+    <form ref={element} noValidate onSubmit={advanceOrSubmit}>
+      <FormFlowHoneypot />
+      <h2 ref={heading} tabIndex={-1}>
+        Step {form.currentStep + 1} of {form.stepCount}: {steps[form.currentStep]?.title}
+      </h2>
+      <fieldset disabled={busy} aria-busy={busy}>
+        <legend>Enquiry details</legend>
+        <FormFlowStep>
+          {({ fields }) => fields.map(definition => (
+            <FormFlowField key={definition.name} name={definition.name}>
+              {field => (
+                <div>
+                  <label {...field.getLabelProps()}>{definition.label}</label>
+                  {definition.type === 'textarea'
+                    ? <textarea {...field.getTextareaProps()} rows={4} />
+                    : <input {...field.getInputProps()}
+                        type={definition.type === 'email' ? 'email' : 'text'} />}
+                  {field.error && <p {...field.getErrorProps()}>{field.error}</p>}
+                </div>
+              )}
+            </FormFlowField>
+          ))}
+        </FormFlowStep>
+        {!form.isFirstStep && <button type="button" onClick={() => {
+          setFailure(''); form.prevStep();
+        }}>Back</button>}
+        <button type="submit">
+          {busy ? 'Please wait…' : form.isLastStep ? 'Send enquiry' : 'Next'}
+        </button>
+      </fieldset>
+      {failure && <p role="alert">{failure}</p>}
+    </form>
+  );
+}
+
+export default function MultiStepForm() {
+  const [schema, setSchema] = useState<FormSchema | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    client.getForm('multi-step-005', { signal: controller.signal })
+      .then(setSchema)
+      .catch(() => { if (!controller.signal.aborted) setLoadError(true); });
+    return () => controller.abort();
+  }, []);
+  if (loadError) return <p role="alert">Could not load the form. Reload to retry.</p>;
+  if (!schema) return <p role="status">Loading form…</p>;
+  return (
+    <FormFlowProvider form={schema} baseUrl={STRAPI_ORIGIN}
+      options={{ serverStepValidation: true }}>
+      <Wizard />
+    </FormFlowProvider>
+  );
+}
+
+```
+
+This renderer supports the Text, Email and Text Area fields configured above. Other types need their own controls and SDK bindings. The SDK doesn't bundle visible form styles; add your application's CSS.
+
+The loader cancels its request when unmounted and reports a failed load. React's [Effect cleanup guidance](https://react.dev/learn/synchronizing-with-effects#fetching-data) explains why obsolete requests need cleanup. For a framework with server components, keep this interactive component inside a client boundary.
+
+## Give the form one submission path
+
+The `<form>` owns both Enter-key and button submission through `advanceOrSubmit`. On the first step, that handler validates and advances. On the last step, it submits the complete form. A ref prevents overlapping actions, and the disabled fieldset covers Back, Next, inputs and final submission while a request is pending.
+
+`FormFlowStep` supplies the current step's fields. We use `useFormFlow()` for navigation so we can catch network failures and control focus. This example deliberately doesn't combine a submit-button click handler with `getFormProps()`; there is one handler for each form submission event.
+
+The heading receives focus when the step changes. Invalid fields use the SDK's label/error IDs and ARIA bindings, and a failed validation focuses an invalid control. If final validation finds an error belonging to an earlier step, the component moves back to it. Network failures leave the entered values available for a retry. Successful submission replaces the form with its configured confirmation.
+
+That pending lock stops duplicate actions in this mounted component; it isn't a server-side idempotency guarantee across reloads or separate clients.
+
+## Turn on backend step validation explicitly
+
+`options={{ serverStepValidation: true }}` matters: the store defaults to client-side step validation. With this option enabled, `nextStep()` posts the accumulated values to:
+
+```text
+POST /api/formflow/forms/multi-step-005/submit
+```
+
+The body is flat JSON keyed by field name, with an additional `_step` control field identifying the current step. You can send a step's stable ID or its zero-based index. For example, this checks the first step:
+
+```bash
+curl --include --request POST \
+  http://localhost:1337/api/formflow/forms/multi-step-005/submit \
+  --header 'Content-Type: application/json' \
+  --data '{"name":"Ada Example","email":"ada@example.com","_step":0}'
+```
+
+For a valid first step, the endpoint returns HTTP **200** with `data.valid: true`, the resolved step ID in `data.step`, and an empty `data.errors` object. Message isn't required for this request because it belongs to the second step.
+
+An invalid email returns HTTP **400** with field errors under `error.details.errors`. The SDK maps those messages into the field state. Step validation doesn't create a submission, upload files or run submission hooks. It can record form analytics events, so it isn't a request with no side effects.
+
+Keep this walkthrough to text fields: file checks/uploads are deferred to final submission. The [React file-upload tutorial](/blog/tutorials/strapi-react-file-upload) covers that separate boundary.
+
+## Verify navigation, rejection and storage
+
+Use synthetic data and perform these checks in your browser:
+
+1. Press Next with empty contact fields. Stay on Contact and check both field messages.
+2. Enter `Ada Example` and `ada@example.com`, then press Next. Check that focus moves to the Request heading.
+3. Enter a message, go Back, and confirm that the name/email remain. Go forward and confirm that the message remains too.
+4. Interrupt the API connection while on Contact, then try Next. Check the connection error and retry after restoring connectivity.
+5. Before the final submit, open the form's authenticated Submissions inbox. Step validation alone should have added no response.
+6. Send the enquiry. Check the confirmation and inspect the complete saved values in the inbox.
+
+Values stay in the mounted SDK store during navigation. This doesn't promise persistence after refresh or closing the page. Save and resume is a separate feature, outside this example.
+
+Now call the endpoint directly, omitting `_step` so it performs a full submission:
+
+```bash
+curl --include --request POST \
+  http://localhost:1337/api/formflow/forms/multi-step-005/submit \
+  --header 'Content-Type: application/json' \
+  --data '{"name":"Ada Example","email":"not-an-email","message":"Please discuss our project."}'
+```
+
+Expect HTTP **400**, with an Email error in `error.details.errors` and no new inbox row. A visitor can't make an invalid email acceptable by bypassing the React wizard. Removing `_step` doesn't skip validation; it switches to full-form validation and persistence on success.
+
+In our local implementation checks, invalid step requests created no response, Back retained values, the direct invalid final request was rejected, and a valid final SDK request stored one complete response. Browser checks also exercised a failed network request and recovery. Those are local functional checks, not a production load or delivery guarantee.
+
+The honeypot should remain empty for real users. A trapped submission can receive a success-shaped response without being saved, which is another reason to verify the inbox rather than HTTP success alone. See the [API contract guide](/blog/guides/headless-form-api-contract) for the broader request/response boundary and [submission management](/blog/tutorials/manage-strapi-form-submissions) for working with saved responses.
+
+## Troubleshoot the wizard
+
+| Symptom | Check |
+| --- | --- |
+| Step controls are locked in Strapi | Paid license resolution and Pro/Business access; multi-step authoring is a paid feature |
+| Empty step or missing field | `settings.steps`, membership by field ID, exact field names and the active saved schema |
+| Next doesn't reach the server | Set `serverStepValidation: true`; the default is client-side validation |
+| Enter sends the form too soon | Route form submission through the same current-step-aware handler as the visible button |
+| Values disappear on Back | Keep the provider mounted and the fetched schema object stable; don't recreate the store for each step |
+| Final send fails for an earlier field | Inspect all field errors and navigate back; final validation covers the complete form |
+| Schema won't load | Check origin, CORS, slug and active status. In this tested host an unavailable slug is rejected by the active-form policy with HTTP 403 |
+
+Install FormFlow in your Strapi project, activate your paid test environment, then repeat the invalid-step, navigation and stored-response checks with your own field names. [Compare the available plans](/#pricing) before choosing the multi-step workflow, and keep your first successful implementation small enough to verify in the inbox.
