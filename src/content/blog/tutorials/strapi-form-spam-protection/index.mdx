@@ -1,0 +1,225 @@
+---
+title: "Strapi form spam protection with honeypots and rate limits"
+description: "Configure free FormFlow spam protection in Strapi v5. Wire a React honeypot, handle rate-limit errors, and verify which requests reach the inbox."
+hero: "./hero.webp"
+heroAlt: "A contact form, layered shield with a gauge, and inbox illustrated in navy, violet and cyan."
+publishedAt: "2026-12-29"
+updatedAt: "2026-12-29"
+draft: false
+featured: false
+tags: ["strapi", "react", "forms", "spam-protection", "tutorial"]
+seo:
+  title: "Strapi form spam protection: honeypots and rate limits"
+---
+
+A successful HTTP response doesn't always mean a form response was saved. FormFlow's honeypot deliberately returns a success-shaped response when its hidden trap is filled, then stops before storage. Its rate limiter takes a different approach: requests over the configured threshold receive HTTP **429** and a waiting instruction.
+
+This tutorial configures both free protections on a Strapi v5 contact form, wires the honeypot into React, and checks the authenticated inbox to distinguish accepted responses from discarded requests. It also shows visitors a useful message when a limit is reached.
+
+These are basic layers of form spam protection, not a guarantee against every bot or a replacement for controls at your network edge. We'll keep captcha disabled in the working example.
+
+## Configure a small test form
+
+Use a local or staging Strapi project and synthetic data for these checks. You need admin access and an existing React TypeScript application. The implementation was checked with **Strapi 5.50.2**, **FormFlow 1.5.0**, **React 19.3.1**, and the core/React SDK **1.0.5**. The walkthrough runs with a **Free** license state; it doesn't require a paid key.
+
+If you haven't enabled FormFlow, install this in the Strapi project:
+
+```bash
+npm install @formflowjs/strapi-plugin-formflow@1.5.0
+```
+
+Add the plugin to `config/plugins.ts`, preserving your existing entries:
+
+```ts
+export default () => ({
+  formflow: { enabled: true },
+});
+```
+
+Rebuild with `npm run build`, then start Strapi with `npm run develop`. The [React contact-form tutorial](/blog/tutorials/strapi-react-form-tutorial) covers the initial frontend connection in more detail.
+
+Create an active, single-step form with the slug `spam-contact-006`:
+
+| Label | Name | Type | Required |
+| --- | --- | --- | --- |
+| Email | `email` | Email | Yes |
+| Message | `message` | Text Area | Yes |
+
+Set its success message to **Thanks. Your message has been received.** In the spam settings, enable the honeypot and keep the field name `_gotcha`. Don't add `_gotcha` as a normal visible form field. Leave captcha providers disabled for this walkthrough.
+
+In the rate-limit settings, enable rate limiting and set **Max Submissions** to **2** and **Time window (minutes)** to **1**. The admin displays minutes; the underlying configuration stores milliseconds:
+
+```json
+{
+  "rateLimit": {
+    "enabled": true,
+    "maxSubmissions": 2,
+    "windowMs": 60000
+  }
+}
+```
+
+That's the rate-limit fragment within a form's `settings`, not a public submission body or a complete create-form request. Two per minute is a deliberately small **test threshold**. Choose a production threshold around legitimate retries and shared networks rather than copying it blindly.
+
+Save the form. Fetch its schema to confirm the slug, fields, and public honeypot configuration:
+
+```bash
+curl --silent --show-error \
+  http://localhost:1337/api/formflow/forms/spam-contact-006
+```
+
+Inside `data.settings.spam`, expect `honeypot: true` and `honeypotFieldName: "_gotcha"`. The public schema doesn't expose every admin setting, so verify rate-limit values in the admin rather than expecting the complete private configuration in this response.
+
+## Connect the honeypot and error feedback in React
+
+In the React application:
+
+```bash
+npm install @formflowjs/core@1.0.5 @formflowjs/react@1.0.5
+```
+
+Save this as `SpamProtectedForm.tsx`, render `<SpamProtectedForm />` on your page, and set `STRAPI_ORIGIN` to the actual Strapi origin. Don't append `/api/formflow` to that value. If your frontend uses another origin, allow its exact origin in Strapi's CORS configuration and restart Strapi. Public schema/submission routes are unauthenticated by default; don't put an admin token in this component.
+
+```tsx
+import { useEffect, useState } from 'react';
+import { createFormFlowClient, type FormSchema } from '@formflowjs/core';
+import {
+  FormFlowProvider, FormFlowField, FormFlowHoneypot, useFormFlow,
+} from '@formflowjs/react';
+
+const STRAPI_ORIGIN = 'http://localhost:1337';
+const client = createFormFlowClient({ baseUrl: STRAPI_ORIGIN });
+
+function ProtectedFields() {
+  const form = useFormFlow();
+  const error = form.state.submitError;
+  const retryMessage = error?.retryAfter
+    ? `Please wait about ${error.retryAfter} seconds before trying again.`
+    : 'Please wait before trying again.';
+
+  return (
+    <form {...form.getFormProps()}>
+      <FormFlowHoneypot />
+      <fieldset disabled={form.isSubmitting} aria-busy={form.isSubmitting}>
+        <legend>Contact details</legend>
+        <FormFlowField name="email">
+          {field => (
+            <div>
+              <label {...field.getLabelProps()}>Email</label>
+              <input {...field.getInputProps()} type="email" />
+              {field.error && <p {...field.getErrorProps()}>{field.error}</p>}
+            </div>
+          )}
+        </FormFlowField>
+        <FormFlowField name="message">
+          {field => (
+            <div>
+              <label {...field.getLabelProps()}>Message</label>
+              <textarea {...field.getTextareaProps()} rows={4} />
+              {field.error && <p {...field.getErrorProps()}>{field.error}</p>}
+            </div>
+          )}
+        </FormFlowField>
+        <button type="submit">{form.isSubmitting ? 'Sending…' : 'Send message'}</button>
+      </fieldset>
+      {form.status === 'success' && <p role="status">{form.result?.message}</p>}
+      {form.status === 'error' && <p role="alert">
+        {error?.code === 'rate_limited'
+          ? retryMessage
+          : Object.keys(form.errors).length
+            ? 'Check the highlighted fields.'
+            : 'Could not send. Check your connection and try again.'}
+      </p>}
+    </form>
+  );
+}
+
+export default function SpamProtectedForm() {
+  const [schema, setSchema] = useState<FormSchema | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    client.getForm('spam-contact-006', { signal: controller.signal })
+      .then(value => { if (!controller.signal.aborted) setSchema(value); })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, []);
+  if (failed) return <p role="alert">Could not load the form. Reload to retry.</p>;
+  if (!schema) return <p role="status">Loading form…</p>;
+  return (
+    <FormFlowProvider form={schema} baseUrl={STRAPI_ORIGIN}>
+      <ProtectedFields />
+    </FormFlowProvider>
+  );
+}
+
+```
+
+Add your application's CSS to these elements. This renderer supports the two configured field types. It includes a schema-loading error, field errors with matching labels/ARIA IDs, a pending state, and an announced submission result. The SDK's `getTextareaProps()` binds the textarea without treating it as an input.
+
+Keep `FormFlowHoneypot` inside the provider and form. It renders the schema's configured trap input, keeps it visually off screen, removes it from the tab order, disables autofill, and hides it from assistive technology. Its value is wired to the SDK store and submitted as a control field. Real visitors should leave it empty.
+
+The component doesn't automatically retry a blocked request. It keeps the entered values available and tells the visitor to wait. `retryAfter` is a delay captured from the response, not a live countdown.
+
+## Check the honeypot independently
+
+First verify an ordinary response: enter a synthetic email and message in the browser, submit once, and inspect the form's **Submissions** inbox in Strapi. A confirmation alone isn't the persistence check.
+
+Next, on your own local test form, submit a deliberately filled trap:
+
+```bash
+curl --include --request POST \
+  http://localhost:1337/api/formflow/forms/spam-contact-006/submit \
+  --header 'Content-Type: application/json' \
+  --data '{"email":"ada@example.com","message":"Local protection check","_gotcha":"filled-test-trap"}'
+```
+
+If this request reaches the enabled honeypot, expect HTTP **200** and a success-shaped result using the configured message. **No new inbox response should appear.** Don't treat that body as an error in the browser, and don't count it as a customer implementation or saved enquiry. If your rate-limit window is already exhausted, wait for it to expire before isolating this check.
+
+For a custom client using `createFormFlowClient().submit()` directly, the trap is a separate `honeypotValue` option; simply adding an unknown trap key to `values` isn't the same contract. The React helper above supplies the store's trap value through that serialization path. Plain HTTP callers send the configured trap key in the flat JSON body, as shown above.
+
+A legitimate request with an empty trap still has to pass field validation. In a fresh rate-limit window, try an invalid Email or missing Message and verify HTTP **400** with field errors under `error.details.errors`, without a new inbox response. The public body is flat field-name JSON, not Strapi's `{ data: ... }` content envelope. The [API contract guide](/blog/guides/headless-form-api-contract) explains those boundaries.
+
+## Check the rate limit and recovery
+
+Use a fresh window and the same local client/network path for this check:
+
+1. Send two valid responses within one minute and confirm both in the inbox.
+2. Attempt a third valid response before that window expires.
+3. Expect HTTP **429**, the waiting message in the React form, and no third saved response.
+4. Check the `Retry-After` response header. Wait for the indicated interval, then retry and confirm the new accepted response in the inbox.
+
+The current limiter keys its in-memory count by **form slug and resolved client IP**. Its window begins on the first counted request. It counts requests that reach the policy, rather than only successfully stored responses: in our direct API check, one invalid-field request followed by one valid request exhausted the two-request allowance. The next valid attempt received 429. Client-side validation that prevents a network request doesn't consume that server allowance.
+
+The core SDK maps the HTTP error to `code: "rate_limited"` and exposes `retryAfter` when it can read the header. The [Retry-After header](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Retry-After) describes how long to wait before following up.
+
+On a cross-origin frontend, the server must expose `Retry-After` through its CORS response for browser JavaScript to read it. See [Access-Control-Expose-Headers](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Access-Control-Expose-Headers). A header visible in DevTools isn't automatically readable by the SDK. The component includes a generic waiting message for that case; don't promise an exact countdown when the header isn't available.
+
+The local checks exercised a filled honeypot with zero saved responses, a legitimate saved response, invalid-field rejection, the actual 429/header/SDK error mapping, and acceptance after the window expired. Browser checks verified the hidden input, client error feedback, two accepted requests and the third request's waiting message. These are functional tests on a local instance, not a production spam-removal benchmark.
+
+## Check the deployment boundary
+
+The plugin's limiter stores counters **inside each Strapi process**. Restarts clear them, and separate instances don't share a global quota. FormFlow doesn't provide a distributed counter through a checkbox or the settings fragment above. If you need a fleet-wide limit, add a shared limiter at the appropriate gateway or application layer.
+
+Client-IP handling also belongs in deployment review. This policy reads forwarded client-IP headers before falling back to the request IP. Put the origin behind a trusted proxy, have that proxy normalize forwarded-IP information, and restrict direct access to the origin. A proxy toggle alone doesn't establish that boundary. Verify the behavior for your actual host rather than assuming that a local IP check proves production attribution.
+
+People sharing an office or carrier network can share a client IP and therefore the same allowance on a form. Give them useful waiting feedback and choose limits that leave room for ordinary retries. Invalid settings or unexpected limiter errors aren't a reliable enforcement boundary; keep values positive, inspect application logs, and retain your other deployment controls.
+
+## Add captcha as a separate extension
+
+This example doesn't enable or exercise Turnstile. **FormFlow's Turnstile integration requires Pro or Business**, while the honeypot and basic rate limiter used here are free. If you add Turnstile later, plan the browser widget, its site key, token lifecycle and server-side secret/verification together. Don't just enable a provider without sending its token, and keep provider secrets out of frontend code.
+
+That is a separate integration task with its own pass/fail checks, not a requirement for completing the free walkthrough above. This article doesn't claim that the optional provider has been tested by these examples.
+
+## Finish with a stored-response check
+
+| Symptom | Check |
+| --- | --- |
+| HTTP success but no response | Confirm the trap stayed empty, then inspect the authenticated inbox rather than equating success with storage |
+| Trap doesn't appear in the page markup | Public schema flags, correct provider, `FormFlowHoneypot`, and the configured trap name |
+| A normal user reaches 429 quickly | Threshold, shared client IP, repeated attempts and server-side invalid-field requests |
+| 429 has no numeric wait in React | Browser-readable CORS exposure of `Retry-After`; the generic fallback still works |
+| Limits differ between instances or after restart | Counters are process-local; verify deployment controls separately |
+| Schema won't load | Exact slug, active form, API origin and CORS; unavailable slugs are rejected by the active-form policy in the tested setup |
+
+Enable these controls on a small test form, repeat the empty-trap, filled-trap and rate-window checks, then adjust the production threshold for your traffic. Use the [submission-management tutorial](/blog/tutorials/manage-strapi-form-submissions) to inspect and manage the responses that were actually saved.
