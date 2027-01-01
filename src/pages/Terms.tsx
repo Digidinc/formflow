@@ -6,7 +6,7 @@ import { REPO_URL, SUPPORT_EMAIL } from '../config/site';
 import { formatDate } from '../lib/format';
 
 /** Effective / last-updated date for this revision of the Terms. */
-const LAST_UPDATED = '2026-08-01';
+const LAST_UPDATED = '2027-01-01';
 
 export function Component() {
   return (
@@ -305,20 +305,51 @@ export function Component() {
 
             <h2 id="support">9. Support</h2>
             <p>
-              Support is provided on a <strong>best-effort basis</strong>. We do not offer a service
-              level agreement, guaranteed response time, or guaranteed resolution, and none should
-              be inferred from these Terms or from any marketing material.
+              <strong>Priority email support on paid plans.</strong> If you hold an active{' '}
+              <strong>Pro, Business or Agency</strong> licence, you can email us at{' '}
+              <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> and we aim to send a{' '}
+              <strong>first reply within 2 business days</strong> of receiving your message. This
+              covers technical questions about FormFlow as well as licensing, billing, and account
+              matters. So that we can confirm your plan, write from the email address associated
+              with your subscription, or include your Licence Key or order number.
             </p>
             <p>
-              Two channels are available: public issues in the{' '}
+              <strong>Business days.</strong> A business day is Monday to Friday, 9:00 a.m. to 5:00
+              p.m. Eastern Time (Toronto, Canada), excluding public holidays observed in the Province
+              of Ontario. A message received after 5:00 p.m. Eastern Time, or on a weekend or public
+              holiday, is treated as received on the next business day. The target is met if we
+              reply by 5:00 p.m. Eastern Time on the second business day after the day your message
+              is received — for example, a message received on a Monday is answered by the end of
+              Wednesday.
+            </p>
+            <p>
+              <strong>What counts as a reply.</strong> A reply is a response written by a person that
+              engages with your message: an answer, a workaround, a request for the information we
+              need to investigate, or an explanation of the next steps. Automated acknowledgements
+              and out-of-office messages do not count. The 2-business-day target applies to the
+              first reply to each new request; later messages in the same conversation are handled
+              with the same priority, but without a fixed target.
+            </p>
+            <p>
+              <strong>A target, not a guarantee of resolution.</strong> The 2-business-day figure is a
+              response target we work to meet. It is not a service level agreement, and it is not a
+              commitment to diagnose, fix, or resolve your issue within any period — some problems
+              take longer to investigate, and some are outside what we can fix (see below). Missing
+              the target on a given request does not, by itself, entitle you to a refund, service
+              credit, or damages; your remedies for a paid plan remain those set out in sections 5
+              and 6.
+            </p>
+            <p>
+              <strong>Free tier.</strong> If you use only the Free Core, support is available through
+              public issues in the{' '}
               <a href={`${REPO_URL}/issues`} target="_blank" rel="noreferrer">
                 GitHub repository
-              </a>{' '}
-              (best for bugs and feature requests, and open to free-tier users too), and email to{' '}
-              <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> for licensing, billing, and
-              account matters. <strong>Business and Agency</strong> include priority email support —
-              priority in the ordinary sense of the word, meaning we get to you sooner, not a
-              contractual commitment to any particular response time.
+              </a>
+              , on a <strong>best-effort basis</strong> and without any response target. The
+              repository is also the best place for anyone, on any plan, to report bugs and request
+              features. You are welcome to email us, but messages not linked to an active paid
+              licence are answered on a best-effort basis and the response target above does not
+              apply.
             </p>
             <p>
               Support is for <strong>the licence holder</strong>. If you hold an Agency licence and
