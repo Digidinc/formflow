@@ -305,8 +305,8 @@ export function Component() {
 
             <h2 id="support">9. Support</h2>
             <p>
-              <strong>Priority email support on paid plans.</strong> If you hold an active{' '}
-              <strong>Pro, Business or Agency</strong> licence, you can email us at{' '}
+              <strong>Priority email support on Business and Agency.</strong> If you hold an active{' '}
+              <strong>Business or Agency</strong> licence, you can email us at{' '}
               <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> and we aim to send a{' '}
               <strong>first reply within 2 business days</strong> of receiving your message. This
               covers technical questions about FormFlow as well as licensing, billing, and account
@@ -340,16 +340,17 @@ export function Component() {
               and 6.
             </p>
             <p>
-              <strong>Free tier.</strong> If you use only the Free Core, support is available through
-              public issues in the{' '}
+              <strong>Pro and the free tier.</strong> For Pro licence holders and users of the Free
+              Core, support is provided on a <strong>best-effort basis</strong>. We do not offer
+              them a service level agreement, guaranteed response time, or guaranteed resolution,
+              and the response target above does not apply. Two channels are available: public
+              issues in the{' '}
               <a href={`${REPO_URL}/issues`} target="_blank" rel="noreferrer">
                 GitHub repository
-              </a>
-              , on a <strong>best-effort basis</strong> and without any response target. The
-              repository is also the best place for anyone, on any plan, to report bugs and request
-              features. You are welcome to email us, but messages not linked to an active paid
-              licence are answered on a best-effort basis and the response target above does not
-              apply.
+              </a>{' '}
+              (best for bugs and feature requests, and open to everyone on any plan), and email to{' '}
+              <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a> for licensing, billing, and
+              account matters.
             </p>
             <p>
               Support is for <strong>the licence holder</strong>. If you hold an Agency licence and
